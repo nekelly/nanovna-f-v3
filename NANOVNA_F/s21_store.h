@@ -34,6 +34,12 @@ static int s21_write_slot(int slot, const s21_meta_t *meta, const float track[][
   else {
     /* Do not overwrite an unrecognized non-erased S11 header. */
     const properties_t *raw=(const properties_t *)addr;
+#ifdef DT_FV3
+    /* V3 only: this area is DipStick's own, but a slot that never held an S11 calibration still has the
+       stock firmware's bytes in it (the stock image covered this flash). Clear the first 4 KB so the
+       check below can pass. The F1 build does not define DT_FV3, so its image is unchanged. */
+    if (raw->magic!=0xffffffffu && !flash2_erase(addr,0x1000)) return -1;
+#endif
     if (raw->magic!=0xffffffffu) return -1;
     memset(p,0xff,sizeof *p);
   }
