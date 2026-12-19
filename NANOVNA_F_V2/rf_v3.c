@@ -268,8 +268,13 @@ int main(int argc, char **argv) {                   /* v3check <lmx 0|1> <Hz> | 
 #else
 
 /* ---------------- switches ---------------- */
-enum { SW_REF, SW_DUT };
+enum { SW_REF, SW_DUT, SW_PORT2 };
 static void sw_bridge(int s) {
+  if (s == SW_PORT2) {              /* the stock firmware's third reading, taken when a trace is S21: */
+    PIN_LO(GPIOC, 3);               /* PC3 low, PC4 PC5 PA1 PA5 high (from its code at 0x0801C648;    */
+    PIN_HI(GPIOC, 4); PIN_HI(GPIOC, 5); PIN_HI(GPIOA, 1); PIN_HI(GPIOA, 5);   /* not yet run on a unit) */
+    return;
+  }
   PIN_SET(GPIOC, 3, s == SW_REF);
   PIN_LO(GPIOC, 4); PIN_LO(GPIOC, 5); PIN_LO(GPIOA, 1); PIN_LO(GPIOA, 5);
 }
@@ -415,14 +420,14 @@ void rf_set_freq(uint32_t f) {
 
 /* Reference then test port, back to back, both at the same receiver gain. The gain follows the
    signal: down when a reading comes near the converter's limits, up when both readings are small. */
-static int measure_pair(cf_t *ref, cf_t *dut, uint32_t n, int *lo, int *hi) {
+static int measure_pair(cf_t *ref, cf_t *dut, uint32_t n, int *lo, int *hi, int second) {
   int lowered = 0;
   adc_dead = 0;
   for (int tries = 0; ; tries++) {
     int l1, h1, l2, h2;
     sw_bridge(SW_REF); rd = adc_wr();
     adc_skip(SETTLE); adc_acc(n, ref, &l1, &h1);
-    sw_bridge(SW_DUT);
+    sw_bridge(second);
     adc_skip(SETTLE); adc_acc(n, dut, &l2, &h2);
     if (l2 < l1) l1 = l2;
     if (h2 > h1) h1 = h2;
@@ -438,19 +443,35 @@ static int measure_pair(cf_t *ref, cf_t *dut, uint32_t n, int *lo, int *hi) {
 }
 
 void rf_measure(rf_meas_t *m, uint32_t n) {
-  m->ok = measure_pair(&m->ref, &m->dut, n, &m->lo, &m->hi);
+  m->ok = measure_pair(&m->ref, &m->dut, n, &m->lo, &m->hi, SW_DUT);
   m->aux = m->ref;                                   /* no internal standard known on this board */
 }
 
 int rf_measure_s11(cf_t *g, uint32_t n) {
   cf_t ref, dut;
-  int ok = measure_pair(&ref, &dut, n, 0, 0);
+  int ok = measure_pair(&ref, &dut, n, 0, 0, SW_DUT);
   float d = ref.re * ref.re + ref.im * ref.im;
   if (!ok || d <= 0) { g->re = g->im = 0; return 0; }
   g->re = (dut.re * ref.re + dut.im * ref.im) / d;
   g->im = (dut.im * ref.re - dut.re * ref.im) / d;
   return 1;
 }
+
+#ifdef DT_F1_S21
+/* Transmission, port 1 to port 2: the port 2 reading over the same reference as reflection.
+   UNTESTED on a unit: the switch setting and the choice of reference are read from the stock
+   firmware, not measured. Test with a through cable first. */
+int rf_measure_s21(cf_t *g, uint32_t n) {
+  cf_t ref, dut;
+  if (!measure_pair(&ref, &dut, n, 0, 0, SW_PORT2)) return 0;
+  float d = ref.re * ref.re + ref.im * ref.im;
+  float floor = 2.0f * n * 32767.0f;                 /* four counts peak: a missing reference, not low DUT power */
+  if (!isfinite(d) || d < floor * floor) return 0;
+  g->re = (dut.re * ref.re + dut.im * ref.im) / d;
+  g->im = (dut.im * ref.re - dut.re * ref.im) / d;
+  return isfinite(g->re) && isfinite(g->im);
+}
+#endif
 
 float rf_level_db(const cf_t *z, uint32_t n) {
   float mag = sqrtf(z->re * z->re + z->im * z->im);

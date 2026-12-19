@@ -28,6 +28,12 @@ DEFS   += -DDT_FV3
 LD      = link_v3.ld
 RF      = rf_v3.c
 OUT     = build/NanoVNA-FV3_DipStick-$(V3VERSION)
+# make V3=1 S21=1 adds the RF Toolbox transmission (S21) screens. EXPERIMENTAL: the V3 port 2 switch
+# setting comes from the stock firmware and has not been measured. Keep V3VERSION in step with dt_ui.c.
+ifeq ($(S21),1)
+DEFS   += -DDT_F1_S21
+V3VERSION = V0.3-S21a1
+endif
 endif
 
 all: $(OUT).bin
